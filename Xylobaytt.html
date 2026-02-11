@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>XyloByte Mobile</title>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+
+<style>
+:root {
+    --outline-blue: #4000ff;
+    --purple: #2a0944;
+    --magenta: #a12568;
+    --dark-pink: #fe346e;
+    --bg-black: #050208;
+}
+
+* { touch-action: manipulation; user-select: none; }
+
+body {
+    background-color: var(--bg-black);
+    color: white;
+    font-family: 'Press Start 2P', cursive;
+    margin: 0;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    height: 100vh;
+    text-transform: uppercase;
+}
+
+/* --- SCREENS --- */
+.screen {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background: var(--bg-black);
+    z-index: 100;
+    padding: 20px;
+    box-sizing: border-box;
+}
+
+h1 {
+    font-size: 2rem;
+    background: linear-gradient(to bottom, var(--dark-pink), var(--outline-blue));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    text-align: center;
+}
+
+#game-stage {
+    position: relative;
+    width: 100vw;
+    max-width: 500px;
+    height: 100vh;
+    display: none;
+}
+
+/* Receptors */
+.receptors {
+    position: absolute;
+    bottom: 15%;
+    width: 100%;
+    display: flex;
+    justify-content: space-around;
+    z-index: 50;
+}
+
+.receptor {
+    width: 18vw;
+    max-width: 80px;
+    height: 18vw;
+    max-height: 80px;
+    border: 4px solid var(--magenta);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 1.5rem;
+    color: var(--magenta);
+    background: rgba(0,0,0,0.5);
+    transition: transform 0.05s ease;
+}
+
+.receptor.active {
+    background: var(--dark-pink);
+    color: white;
+    border-color: white;
+    transform: scale(1.1);
+}
+
+/* Notes */
+.note {
+    position: absolute;
+    width: 18vw;
+    max-width: 80px;
+    height: 18vw;
+    max-height: 80px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 1.5rem;
+    border: 3px solid var(--outline-blue);
+    background: linear-gradient(135deg, var(--purple), var(--magenta));
+    z-index: 40;
+    pointer-events: none;
+}
+
+#health-wrapper {
+    position: absolute;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 90%;
+    height: 15px;
+    border: 2px solid white;
+    background: rgba(0, 0, 0, 0.5);
+}
+
+#health-bar {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(to right, var(--outline-blue), var(--dark-pink));
+    transition: width 0.2s ease;
+}
+
+#combo-text {
+    position: absolute;
+    top: 60px;
+    color: var(--dark-pink);
+    font-size: 0.8rem;
+    z-index: 60;
+}
+
+#score-text {
+    position: absolute;
+    top: 90px;
+    color: var(--outline-blue);
+    font-size: 0.6rem;
+    z-index: 60;
+}
+
+.btn {
+    background: var(--magenta);
+    color: white;
+    border: none;
+    padding: 20px 30px;
+    font-family: 'Press Start 2P';
+    font-size: 0.8rem;
+    margin-top: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="title-screen" class="screen">
+    <h1>XyloByte</h1>
+    <p style="font-size: 0.5rem; color: #888;">Tap arrows to hit notes</p>
+    <button class="btn" onclick="startGame()">START MOBILE SYNC</button>
+</div>
+
+<div id="game-stage">
+    <div id="health-wrapper"><div id="health-bar"></div></div>
+    <div id="combo-text">COMBO: 0</div>
+    <div id="score-text">SCORE: 0</div>
+
+    <div class="receptors">
+        <div id="rec-0" class="receptor" onpointerdown="handleInput(0)">←</div>
+        <div id="rec-1" class="receptor" onpointerdown="handleInput(1)">↓</div>
+        <div id="rec-2" class="receptor" onpointerdown="handleInput(2)">↑</div>
+        <div id="rec-3" class="receptor" onpointerdown="handleInput(3)">→</div>
+    </div>
+
+    <div id="note-stream"></div>
+</div>
+
+<div id="result-screen" class="screen" style="display:none;">
+    <h2>Game Over</h2>
+    <p id="final-score">Score: 0</p>
+    <button class="btn" onclick="location.reload()">Try Again</button>
+</div>
+
+<script>
+let score = 0;
+let combo = 0;
+let health = 250;
+let maxHealth = 250;
+let gameActive = false;
+
+const arrows = ['←','↓','↑','→'];
+const laneFrequencies = [220, 330, 440, 550]; // A3, E4, A4, C#5
+
+// Audio context for sound generation
+let audioContext = null;
+
+function initAudio() {
+    if (!audioContext) {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+}
+
+// Function to create and play a beat sound
+function playBeatSound(frequency = 440) {
+    initAudio();
+    const now = audioContext.currentTime;
+    const oscillator = audioContext.createOscillator();
+    const gainNode = audioContext.createGain();
+    
+    oscillator.connect(gainNode);
+    gainNode.connect(audioContext.destination);
+    
+    oscillator.frequency.value = frequency;
+    oscillator.type = 'sine';
+    
+    gainNode.gain.setValueAtTime(0.3, now);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+    
+    oscillator.start(now);
+    oscillator.stop(now + 0.1);
+}
+
+/* Lane Position */
+function getLaneX(lane) {
+    const spacing = window.innerWidth / 4;
+    return (spacing * lane) + (spacing / 2) - 40;
+}
+
+function startGame() {
+    document.getElementById('title-screen').style.display = 'none';
+    document.getElementById('game-stage').style.display = 'block';
+    gameActive = true;
+    health = 250;
+    score = 0;
+    combo = 0;
+    updateDisplay();
+    spawnLoop();
+}
+
+function spawnLoop() {
+    if (!gameActive) return;
+    createNote();
+    setTimeout(spawnLoop, 800);
+}
+
+function createNote() {
+    const lane = Math.floor(Math.random() * 4);
+    const note = document.createElement('div');
+    note.classList.add('note');
+    note.innerHTML = arrows[lane];
+    note.style.left = getLaneX(lane) + 'px';
+    note.style.top = '-100px';
+    note.dataset.lane = lane;
+
+    document.getElementById('note-stream').appendChild(note);
+
+    let pos = -100;
+
+    note.moveInterval = setInterval(() => {
+        if (!gameActive) {
+            clearInterval(note.moveInterval);
+            note.remove();
+            return;
+        }
+
+        pos += 6;
+        note.style.top = pos + 'px';
+
+        if (pos > window.innerHeight) {
+            clearInterval(note.moveInterval);
+            note.remove();
+            combo = 0;
+            // Player missed - lose health
+            updateHealth(-25);
+            updateDisplay();
+        }
+
+    }, 16);
+}
+
+function handleInput(lane) {
+    if (!gameActive) return;
+
+    const rec = document.getElementById('rec-' + lane);
+    rec.classList.add('active');
+    setTimeout(() => rec.classList.remove('active'), 100);
+
+    const notes = document.querySelectorAll('.note');
+    let hitNote = false;
+
+    notes.forEach(note => {
+        const top = parseInt(note.style.top);
+        const laneIdx = parseInt(note.dataset.lane);
+        const hitZone = window.innerHeight * 0.85;
+
+        if (laneIdx === lane && top > hitZone - 100 && top < hitZone + 50) {
+            hitNote = true;
+            score += 100;
+            combo++;
+            
+            // Player hit - gain health
+            updateHealth(10);
+            updateDisplay();
+
+            // Play beat sound for this lane
+            playBeatSound(laneFrequencies[lane]);
+
+            clearInterval(note.moveInterval);
+            note.remove();
+
+            if (navigator.vibrate) navigator.vibrate(20);
+        }
+    });
+}
+
+function updateHealth(amount) {
+    health += amount;
+    health = Math.max(0, Math.min(health, maxHealth));
+
+    // Update health bar width as percentage
+    const healthPercent = (health / maxHealth) * 100;
+    document.getElementById('health-bar').style.width = healthPercent + '%';
+
+    if (health <= 0) endGame();
+}
+
+function updateDisplay() {
+    document.getElementById('combo-text').innerText = "COMBO: " + combo;
+    document.getElementById('score-text').innerText = "SCORE: " + score;
+}
+
+function endGame() {
+    gameActive = false;
+    document.getElementById('game-stage').style.display = 'none';
+    document.getElementById('result-screen').style.display = 'flex';
+    document.getElementById('final-score').innerText = "Score: " + score;
+}
+</script>
+
+</body>
+</html>
